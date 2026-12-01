@@ -1,0 +1,903 @@
+#define DO_TITLE_SEQUENCE_CHECKS
+
+#include "S5.h"
+
+#include "Audio/Audio.h"
+#include "EditorController.h"
+#include "Entities/EntityManager.h"
+#include "Game.h"
+#include "GameException.hpp"
+#include "GameState.h"
+#include "GameStateFlags.h"
+#include "Gui.h"
+#include "Localisation/Formatting.h"
+#include "Localisation/StringIds.h"
+#include "Localisation/StringManager.h"
+#include "Map/TileManager.h"
+#include "Objects/ObjectIndex.h"
+#include "Objects/ObjectManager.h"
+#include "Objects/ScenarioTextObject.h"
+#include "OpenLoco.h"
+#include "S5File.h"
+#include "S5Options.h"
+#include "SawyerStream.h"
+#include "Scenario/Scenario.h"
+#include "Scenario/ScenarioManager.h"
+#include "Scenario/ScenarioOptions.h"
+#include "Scenario/ScenarioPreview.h"
+#include "SceneManager.h"
+#include "Ui/ProgressBar.h"
+#include "Ui/WindowManager.h"
+#include "Vehicles/OrderManager.h"
+#include "World/CompanyManager.h"
+#include "World/IndustryManager.h"
+#include "World/StationManager.h"
+#include "World/TownManager.h"
+#include <OpenLoco/Core/Exception.hpp>
+#include <OpenLoco/Core/Stream.hpp>
+#include <OpenLoco/Diagnostics/Logging.h>
+#include <fstream>
+#include <iomanip>
+
+using namespace OpenLoco::World;
+using namespace OpenLoco::Ui;
+using namespace OpenLoco::Diagnostics;
+
+namespace OpenLoco::S5
+{
+    constexpr uint32_t kCurrentVersion = 0x62262;
+
+    static LoadError _lastLoadError;
+
+    static bool exportGameState(Stream& stream, const S5File& file, const std::vector<ObjectHeader>& packedObjects);
+
+    constexpr bool hasSaveFlags(SaveFlags flags, SaveFlags flagsToTest)
+    {
+        return (flags & flagsToTest) != SaveFlags::none;
+    }
+
+    constexpr bool hasLoadFlags(LoadFlags flags, LoadFlags flagsToTest)
+    {
+        return (flags & flagsToTest) != LoadFlags::none;
+    }
+
+    static Header prepareHeader(SaveFlags flags, size_t numPackedObjects)
+    {
+        Header result;
+        std::memset(&result, 0, sizeof(result));
+
+        result.type = S5Type::savedGame;
+        if (hasSaveFlags(flags, SaveFlags::landscape))
+        {
+            result.type = S5Type::landscape;
+        }
+        if (hasSaveFlags(flags, SaveFlags::scenario))
+        {
+            result.type = S5Type::scenario;
+        }
+
+        result.numPackedObjects = static_cast<uint16_t>(numPackedObjects);
+        result.version = kCurrentVersion;
+        result.magic = kMagicNumber;
+
+        if (hasSaveFlags(flags, SaveFlags::raw))
+        {
+            result.flags |= HeaderFlags::isRaw;
+        }
+        if (hasSaveFlags(flags, SaveFlags::dump))
+        {
+            result.flags |= HeaderFlags::isDump;
+        }
+        if (!hasSaveFlags(flags, SaveFlags::scenario)
+            && !hasSaveFlags(flags, SaveFlags::raw)
+            && !hasSaveFlags(flags, SaveFlags::dump))
+        {
+            result.flags |= HeaderFlags::hasSaveDetails;
+        }
+
+        return result;
+    }
+
+    // 0x004471A4
+    static std::unique_ptr<SaveDetails> prepareSaveDetails(OpenLoco::GameState& gameState)
+    {
+        auto saveDetails = std::make_unique<SaveDetails>();
+
+        const auto& playerCompany = gameState.companies[enumValue(gameState.playerCompanies[0])];
+        StringManager::formatString(saveDetails->company, sizeof(saveDetails->company), playerCompany.name);
+        StringManager::formatString(saveDetails->owner, sizeof(saveDetails->owner), playerCompany.ownerName);
+
+        saveDetails->date = gameState.currentDay;
+        saveDetails->performanceIndex = playerCompany.performanceIndex;
+        saveDetails->challengeProgress = playerCompany.challengeProgress;
+        saveDetails->challengeFlags = playerCompany.challengeFlags;
+
+        std::strncpy(saveDetails->scenario, gameState.scenarioName, sizeof(saveDetails->scenario));
+        Scenario::drawSavePreviewImage(saveDetails->image, { 250, 200 });
+
+        return saveDetails;
+    }
+
+    /**
+     * Removes all tile elements that have the ghost flag set.
+     * Assumes all elements are organised in tile order.
+     */
+    static void removeGhostElements(std::vector<TileElement>& elements)
+    {
+        for (size_t i = 0; i < elements.size(); i++)
+        {
+            if (elements[i].isGhost())
+            {
+                if (elements[i].isLast())
+                {
+                    if (i == 0 || elements[i - 1].isLast())
+                    {
+                        // First element of tile, can not remove...
+                    }
+                    else
+                    {
+                        elements[i - 1].setLast(true);
+                        elements.erase(elements.begin() + i);
+                        i--;
+                    }
+                }
+                else
+                {
+                    elements.erase(elements.begin() + i);
+                    i--;
+                }
+            }
+        }
+    }
+
+    static std::unique_ptr<S5File> prepareGameState(SaveFlags flags, const std::vector<ObjectHeader>& requiredObjects, const std::vector<ObjectHeader>& packedObjects)
+    {
+        // Set saved view from main viewport
+        auto mainWindow = WindowManager::getMainWindow();
+        auto savedView = mainWindow != nullptr && mainWindow->viewports[0] != nullptr ? mainWindow->viewports[0]->toSavedView() : SavedViewSimple{ 0, 0, 0, 0 };
+
+        auto file = std::make_unique<S5File>();
+        auto& src = getGameState();
+
+        // Prepare header, scenario or save details
+        file->header = prepareHeader(flags, packedObjects.size());
+        if (file->header.type == S5Type::scenario || file->header.type == S5Type::landscape)
+        {
+            file->scenarioOptions = std::make_unique<Options>(exportOptions(Scenario::getOptions()));
+        }
+        if (file->header.hasFlags(HeaderFlags::hasSaveDetails))
+        {
+            file->saveDetails = prepareSaveDetails(src);
+        }
+
+        // Prepare required objects
+        std::memcpy(file->requiredObjects, requiredObjects.data(), sizeof(file->requiredObjects));
+
+        // Copy the source gamestate contents to the S5 gamestate, field by field
+        auto& dst = file->gameState;
+        dst = *exportGameState(src);
+        dst.general.savedViewX = savedView.viewX;
+        dst.general.savedViewY = savedView.viewY;
+        dst.general.savedViewZoom = static_cast<uint8_t>(savedView.zoomLevel);
+        dst.general.savedViewRotation = savedView.rotation;
+
+        // Copy tile elements; remove any ghosts before saving
+        auto tileElements = TileManager::getElements();
+        file->tileElements.resize(tileElements.size());
+        std::memcpy(file->tileElements.data(), tileElements.data(), tileElements.size_bytes());
+        removeGhostElements(file->tileElements);
+
+        return file;
+    }
+
+    // Multiplayer: the "not while networked" condition of the original is gone. The host packs
+    // its mod objects into the world it sends to a joining client (NetworkServer.cpp), and the
+    // client installs them on import (see "Any packed objects to install?" below) - so only
+    // the host needs the mod files. Local saves during a network game keep their mods as well.
+    static constexpr bool shouldPackObjects(SaveFlags flags)
+    {
+        return (flags & SaveFlags::raw) == SaveFlags::none
+            && (flags & SaveFlags::dump) == SaveFlags::none
+            && (flags & SaveFlags::packCustomObjects) != SaveFlags::none;
+    }
+
+    static bool _lastSaveNotWritable = false;
+    static std::vector<ObjectHeader> _objectsNotToPack;
+
+    void setObjectsNotToPack(std::vector<ObjectHeader> headers)
+    {
+        _objectsNotToPack = std::move(headers);
+    }
+
+    bool lastSaveWasNotWritable()
+    {
+        return _lastSaveNotWritable;
+    }
+
+    // 0x00441C26
+    bool exportGameStateToFile(const fs::path& path, SaveFlags flags)
+    {
+        // Every caller handles a failed save by checking for false and showing "game save
+        // failed". But opening the file throws instead of returning, so a save into a folder
+        // the player may not write to (seen: C:\Users\Default) never reached that check - the
+        // exception went all the way up to main() and ended the game. Turn it into the false
+        // the callers already expect.
+        std::unique_ptr<FileStream> fs;
+        _lastSaveNotWritable = false;
+        try
+        {
+            fs = std::make_unique<FileStream>(path, StreamMode::write);
+        }
+        catch (const std::exception& e)
+        {
+            // Seen in the third internet game: a player saved straight into the root of drive
+            // C, where Windows lets no ordinary program write. "Game save failed" alone gave no
+            // hint why.
+            Logging::error("SAVE-FAILED: {}", e.what());
+            _lastSaveNotWritable = true;
+            return false;
+        }
+        return exportGameStateToFile(*fs, flags);
+    }
+
+    bool exportGameStateToFile(Stream& stream, SaveFlags flags)
+    {
+        if ((flags & SaveFlags::isAutosave) == SaveFlags::none)
+        {
+            Ui::ProgressBar::begin(StringIds::please_wait);
+            Ui::ProgressBar::setProgress(20);
+        }
+
+        if ((flags & SaveFlags::noWindowClose) == SaveFlags::none
+            && (flags & SaveFlags::raw) == SaveFlags::none
+            && (flags & SaveFlags::dump) == SaveFlags::none)
+        {
+            WindowManager::closeConstructionWindows();
+        }
+
+        if ((flags & SaveFlags::raw) == SaveFlags::none)
+        {
+            TileManager::reorganise();
+            EntityManager::resetSpatialIndex();
+            EntityManager::zeroUnused();
+            StationManager::zeroUnused();
+            Vehicles::OrderManager::zeroUnusedOrderTable();
+        }
+
+        if ((flags & SaveFlags::isAutosave) == SaveFlags::none)
+        {
+            Ui::ProgressBar::setProgress(40);
+        }
+
+        bool saveResult;
+        {
+            auto requiredObjects = ObjectManager::getHeaders();
+            std::vector<ObjectHeader> packedObjects;
+            if (shouldPackObjects(flags))
+            {
+                std::copy_if(requiredObjects.begin(), requiredObjects.end(), std::back_inserter(packedObjects), [](ObjectHeader& header) {
+                    return !header.isEmpty() && !header.isVanilla()
+                        && std::find(_objectsNotToPack.begin(), _objectsNotToPack.end(), header) == _objectsNotToPack.end();
+                });
+                if (!packedObjects.empty() || !_objectsNotToPack.empty())
+                {
+                    Logging::info("MOD-PACK: {} custom object(s) packed into the {}, {} left out (receiver has them)",
+                        packedObjects.size(), SceneManager::isNetworked() ? "network state / save" : "save", _objectsNotToPack.size());
+                }
+            }
+            _objectsNotToPack.clear();
+
+            auto file = prepareGameState(flags, requiredObjects, packedObjects);
+            saveResult = exportGameState(stream, *file, packedObjects);
+        }
+
+        if ((flags & SaveFlags::isAutosave) == SaveFlags::none)
+        {
+            Ui::ProgressBar::setProgress(230);
+        }
+
+        if ((flags & SaveFlags::raw) == SaveFlags::none
+            && (flags & SaveFlags::dump) == SaveFlags::none)
+        {
+            ObjectManager::reloadAll();
+        }
+
+        if ((flags & SaveFlags::isAutosave) == SaveFlags::none)
+        {
+            Ui::ProgressBar::end();
+        }
+
+        if (saveResult)
+        {
+            Gfx::invalidateScreen();
+            if ((flags & SaveFlags::raw) == SaveFlags::none)
+            {
+                SceneManager::resetSceneAge();
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    static bool exportGameState(Stream& stream, const S5File& file, const std::vector<ObjectHeader>& packedObjects)
+    {
+        try
+        {
+            SawyerStreamWriter fs(stream);
+            fs.writeChunk(SawyerEncoding::rotate, file.header);
+            if (file.header.type == S5Type::scenario || file.header.type == S5Type::landscape)
+            {
+                fs.writeChunk(SawyerEncoding::rotate, *file.scenarioOptions);
+            }
+            if (file.header.hasFlags(HeaderFlags::hasSaveDetails))
+            {
+                fs.writeChunk(SawyerEncoding::rotate, *file.saveDetails);
+            }
+            if (file.header.numPackedObjects != 0)
+            {
+                ObjectManager::writePackedObjects(fs, packedObjects);
+            }
+            fs.writeChunk(SawyerEncoding::rotate, file.requiredObjects, sizeof(file.requiredObjects));
+
+            if (file.header.type == S5Type::scenario)
+            {
+                fs.writeChunk(SawyerEncoding::runLengthSingle, &file.gameState.general, sizeof(S5::GeneralState));
+                fs.writeChunk(SawyerEncoding::runLengthSingle, file.gameState.towns, 0x123480);
+                fs.writeChunk(SawyerEncoding::runLengthSingle, file.gameState.animations, 0x79D80);
+            }
+            else
+            {
+                fs.writeChunk(SawyerEncoding::runLengthSingle, file.gameState);
+            }
+
+            if (file.header.hasFlags(HeaderFlags::isRaw))
+            {
+                throw Exception::NotImplemented();
+            }
+            else
+            {
+                fs.writeChunk(SawyerEncoding::runLengthMulti, file.tileElements.data(), file.tileElements.size() * sizeof(TileElement));
+            }
+
+            fs.writeChecksum();
+            return true;
+        }
+        catch (const std::exception& e)
+        {
+            Logging::error("Unable to save S5: {}", e.what());
+            return false;
+        }
+    }
+
+    // 0x00441FC9
+    std::unique_ptr<S5File> importSave(Stream& stream)
+    {
+        SawyerStreamReader fs(stream);
+        if (!fs.validateChecksum())
+        {
+            throw Exception::RuntimeError("Invalid checksum");
+        }
+
+        auto file = std::make_unique<S5File>();
+
+        // Read header
+        fs.readChunk(&file->header, sizeof(file->header));
+
+        // Read saved details 0x00442087
+        if (file->header.hasFlags(HeaderFlags::hasSaveDetails))
+        {
+            file->saveDetails = std::make_unique<SaveDetails>();
+            fs.readChunk(file->saveDetails.get(), sizeof(SaveDetails));
+        }
+        if (file->header.type == S5Type::scenario)
+        {
+            file->scenarioOptions = std::make_unique<S5::Options>();
+            fs.readChunk(&*file->scenarioOptions, sizeof(S5::Options));
+        }
+        // Read packed objects
+        if (file->header.numPackedObjects > 0)
+        {
+            for (auto i = 0; i < file->header.numPackedObjects; ++i)
+            {
+                ObjectHeader object;
+                fs.read(&object, sizeof(ObjectHeader));
+                auto unownedObjectData = fs.readChunk();
+                std::vector<std::byte> objectData;
+                objectData.resize(unownedObjectData.size());
+                std::copy(std::begin(unownedObjectData), std::end(unownedObjectData), std::begin(objectData));
+                file->packedObjects.push_back(std::make_pair(object, std::move(objectData)));
+            }
+            // 0x004420B2
+        }
+
+        if (file->header.type == S5Type::scenario)
+        {
+            // Load required objects
+            fs.readChunk(file->requiredObjects, sizeof(file->requiredObjects));
+
+            // Load game state up to just before companies
+            fs.readChunk(&file->gameState, sizeof(file->gameState));
+            // Load game state towns industry and stations
+            fs.readChunk(&file->gameState.towns, sizeof(file->gameState));
+            // Load the rest of gamestate after animations
+            fs.readChunk(&file->gameState.animations, sizeof(file->gameState));
+            file->gameState.general.fixFlags |= enumValue(S5FixFlags::fixFlag1);
+            // fixState(file->gameState); this doesn't do anything as we have set fixFlag1
+
+            if ((static_cast<GameStateFlags>(file->gameState.general.flags) & GameStateFlags::tileManagerLoaded) != GameStateFlags::none)
+            {
+                // Load tile elements
+                auto tileElements = fs.readChunk();
+                auto numTileElements = tileElements.size() / sizeof(TileElement);
+                file->tileElements.resize(numTileElements);
+                std::memcpy(file->tileElements.data(), tileElements.data(), numTileElements * sizeof(TileElement));
+            }
+        }
+        else
+        {
+            // Load required objects
+            fs.readChunk(file->requiredObjects, sizeof(file->requiredObjects));
+
+            // Load game state
+            auto chunkData = fs.readChunk();
+            const auto fixFlags = static_cast<S5FixFlags>(chunkData[0x434]);
+            if (((fixFlags & S5FixFlags::fixFlag0) == S5FixFlags::none) && ((fixFlags & S5FixFlags::fixFlag1) == S5FixFlags::none))
+            {
+                auto oldGameState = std::make_unique<S5::GameStateType2>();
+                std::memcpy(&*oldGameState, chunkData.data(), sizeof(S5::GameStateType2));
+                file->gameState = *importGameStateType2(*oldGameState);
+            }
+            else
+            {
+                std::memcpy(&file->gameState, chunkData.data(), sizeof(S5::GameState));
+            }
+            // old fixState 0x00445A4A would set this after adjusting the data
+            file->gameState.general.fixFlags |= enumValue(S5FixFlags::fixFlag1);
+
+            // Load tile elements
+            auto tileElements = fs.readChunk();
+            auto numTileElements = tileElements.size() / sizeof(TileElement);
+            file->tileElements.resize(numTileElements);
+            std::memcpy(file->tileElements.data(), tileElements.data(), numTileElements * sizeof(TileElement));
+        }
+
+        // Reset fields that don't affect the simulation, but would cause issues when comparing game states.
+        for (auto& ent : file->gameState.entities)
+        {
+            ent.base.spriteLeft = Location::null;
+            ent.base.spriteTop = Location::null;
+            ent.base.spriteRight = Location::null;
+            ent.base.spriteBottom = Location::null;
+        }
+
+        return file;
+    }
+
+    const LoadError& getLastLoadError()
+    {
+        return _lastLoadError;
+    }
+
+    void resetLastLoadError()
+    {
+        _lastLoadError = {};
+    }
+
+    class LoadException : public std::runtime_error
+    {
+    private:
+        StringId _localisedMessage;
+
+    public:
+        LoadException(const char* message, StringId localisedMessage)
+            : std::runtime_error(message)
+            , _localisedMessage(localisedMessage)
+        {
+        }
+
+        StringId getLocalisedMessage() const
+        {
+            return _localisedMessage;
+        }
+    };
+
+    // 0x00441FA7
+    bool importSaveToGameState(const fs::path& path, LoadFlags flags)
+    {
+        FileStream fs(path, StreamMode::read);
+        return importSaveToGameState(fs, flags);
+    }
+
+    bool importSaveToGameState(Stream& stream, LoadFlags flags)
+    {
+        SceneManager::setGameSpeed(GameSpeed::Normal);
+        if ((flags & LoadFlags::titleSequence) == LoadFlags::none
+            && (flags & LoadFlags::twoPlayer) == LoadFlags::none)
+        {
+            WindowManager::closeConstructionWindows();
+            WindowManager::closeAllFloatingWindows();
+        }
+
+        try
+        {
+            Ui::ProgressBar::begin(StringIds::loading);
+            Ui::ProgressBar::setProgress(10);
+
+            auto file = importSave(stream);
+
+            Ui::ProgressBar::setProgress(90);
+
+            if (file->header.version != kCurrentVersion)
+            {
+                throw LoadException("Unsupported S5 version", StringIds::error_file_contains_invalid_data);
+            }
+
+#ifdef DO_TITLE_SEQUENCE_CHECKS
+            if ((flags & LoadFlags::titleSequence) != LoadFlags::none)
+            {
+                if (!file->header.hasFlags(HeaderFlags::isTitleSequence))
+                {
+                    throw LoadException("File was not a title sequence", StringIds::error_file_contains_invalid_data);
+                }
+            }
+            else
+            {
+                if (file->header.hasFlags(HeaderFlags::isTitleSequence))
+                {
+                    throw LoadException("File is a title sequence", StringIds::error_file_contains_invalid_data);
+                }
+            }
+#endif
+            if (hasLoadFlags(flags, LoadFlags::landscape))
+            {
+                if (file->header.type != S5Type::scenario)
+                {
+                    _lastLoadError = LoadError{
+                        .errorCode = -1,
+                        .errorMessage = StringIds::error_file_contains_invalid_data,
+                    };
+                    Ui::ProgressBar::end();
+                    return false;
+                }
+                if (static_cast<EditorController::Step>(file->scenarioOptions->editorStep) == EditorController::Step::null)
+                {
+                    file->scenarioOptions->editorStep = enumValue(EditorController::Step::landscapeEditor);
+                }
+            }
+
+            Ui::ProgressBar::setProgress(100);
+
+            // Any packed objects to install?
+            if (!file->packedObjects.empty())
+            {
+                // For now installing objects can't be done with a progress bar
+                // revert this when objects do not change the current game state
+                Ui::ProgressBar::end();
+
+                bool objectInstalled = false;
+
+                size_t installedCount = 0;
+                for (auto [object, data] : file->packedObjects)
+                {
+                    if (ObjectManager::tryInstallObject(object, data))
+                    {
+                        objectInstalled = true;
+                        installedCount++;
+                    }
+                }
+                Logging::info("MOD-PACK: {} custom object(s) came with the world, {} newly installed", file->packedObjects.size(), installedCount);
+
+                if (objectInstalled)
+                {
+                    ObjectManager::loadIndex();
+                }
+
+                // See above. restart progress bar
+                Ui::ProgressBar::begin(StringIds::loading);
+            }
+
+            Ui::ProgressBar::setProgress(150);
+
+            auto& dst = getGameState();
+
+            if (file->header.type == S5Type::objects)
+            {
+                dst.var_014A = 0;
+                _lastLoadError = LoadError{
+                    .errorCode = -2,
+                    .errorMessage = StringIds::new_objects_installed_successfully,
+                };
+
+                Ui::ProgressBar::end();
+                // Throws!
+                Game::returnToTitle();
+            }
+
+            if (!hasLoadFlags(flags, LoadFlags::scenario | LoadFlags::landscape))
+            {
+                if (file->header.type == S5Type::scenario)
+                {
+                    throw LoadException("File is a scenario, not a saved game", StringIds::error_file_contains_invalid_data);
+                }
+            }
+
+            if (file->header.hasFlags(HeaderFlags::isRaw) || file->header.hasFlags(HeaderFlags::isDump))
+            {
+                throw LoadException("Unsupported S5 format", StringIds::error_file_contains_invalid_data);
+            }
+
+            if (hasLoadFlags(flags, LoadFlags::twoPlayer))
+            {
+                if (file->header.type != S5Type::landscape)
+                {
+                    throw LoadException("Not a two player saved game", StringIds::error_file_is_not_two_player_save);
+                }
+            }
+            else if (!hasLoadFlags(flags, LoadFlags::scenario) && !hasLoadFlags(flags, LoadFlags::landscape))
+            {
+                if (file->header.type != S5Type::savedGame)
+                {
+                    throw LoadException("Not a single player saved game", StringIds::error_file_is_not_single_player_save);
+                }
+            }
+
+            // Load required objects
+            auto loadObjectResult = ObjectManager::loadAll(file->requiredObjects);
+            if (!loadObjectResult.success)
+            {
+                // Name each culprit together with WHY it is missing. In the fourth internet game
+                // the join failed twice with only "Failed to load: RPE426DB" in the log; whether
+                // the packed copy was refused (and for what) or never sent was left open.
+                for (const auto& problem : loadObjectResult.problemObjects)
+                {
+                    const auto& failures = ObjectManager::getInstallFailures();
+                    auto it = std::ranges::find_if(failures, [&](const auto& f) { return f.header == problem; });
+                    const bool packed = std::ranges::any_of(file->packedObjects, [&](const auto& p) { return p.first == problem; });
+                    Logging::error("MOD-JOIN-FAILED: {} ({:08X}) {}{}", problem.getName(), problem.checksum,
+                        packed ? "came with the world but " : "was not packed into the world and is not installed here",
+                        it != failures.end() ? "could not be installed: " + it->reason : (packed ? "is still not loadable" : ""));
+                }
+
+                _lastLoadError = LoadError{
+                    .errorCode = -3,
+                    .errorMessage = StringIds::null,
+                    .objectList = loadObjectResult.problemObjects,
+                };
+
+                if (hasLoadFlags(flags, LoadFlags::twoPlayer))
+                {
+                    CompanyManager::reset();
+                    dst.var_014A = 0;
+                    Ui::ProgressBar::end();
+                    return false;
+                }
+                else
+                {
+                    Ui::ProgressBar::end();
+                    Game::returnToTitle();
+                    return false;
+                }
+            }
+
+            ObjectManager::reloadAll();
+            Ui::ProgressBar::setProgress(200);
+
+            Audio::stopVehicleNoise();
+            Audio::stopAmbientNoise();
+
+            // Copy the S5 gamestate contents to the destination gamestate, field by field
+            auto& src = file->gameState;
+            dst = *importGameState(src);
+
+            // Copy scenario options
+            if (hasLoadFlags(flags, LoadFlags::scenario | LoadFlags::landscape))
+            {
+                Scenario::getOptions() = importOptions(*file->scenarioOptions);
+            }
+
+            // Copy tile elements
+            if ((dst.flags & GameStateFlags::tileManagerLoaded) != GameStateFlags::none)
+            {
+                TileManager::setElements(std::span<World::TileElement>(reinterpret_cast<World::TileElement*>(file->tileElements.data()), file->tileElements.size()));
+            }
+            else
+            {
+                World::TileManager::initialise();
+                Scenario::sub_46115C();
+            }
+
+            // Copy entity and company strings
+            if (hasLoadFlags(flags, LoadFlags::landscape))
+            {
+                EntityManager::freeUserStrings();
+            }
+            if (hasLoadFlags(flags, LoadFlags::scenario | LoadFlags::landscape))
+            {
+                CompanyManager::reset();
+                EntityManager::reset();
+            }
+
+            EntityManager::resetSpatialIndex();
+            CompanyManager::updateColours();
+            ObjectManager::updateTerraformObjects();
+            TileManager::resetSurfaceClearance();
+            IndustryManager::createAllMapAnimations();
+
+            Ui::ProgressBar::setProgress(225);
+
+            if (hasLoadFlags(flags, LoadFlags::landscape))
+            {
+                Scenario::initialiseSnowLine();
+                auto* stexObj = ObjectManager::get<ScenarioTextObject>();
+                if (stexObj != nullptr)
+                {
+                    auto header = ObjectManager::getHeader(LoadedObjectHandle{ ObjectType::scenarioText, 0 });
+                    ObjectManager::unload(header);
+                    ObjectManager::reloadAll();
+                    ObjectManager::updateTerraformObjects();
+                    auto& options = Scenario::getOptions();
+                    options.editorStep = EditorController::Step::landscapeEditor;
+                    options.difficulty = 3;
+                    StringManager::formatString(options.scenarioDetails, StringIds::no_details_yet);
+                    options.scenarioName[0] = '\0';
+                }
+            }
+            Audio::resetSoundObjects();
+
+            if (hasLoadFlags(flags, LoadFlags::scenario))
+            {
+                dst.var_014A = 0;
+                Ui::ProgressBar::end();
+                return true;
+            }
+            if (!hasLoadFlags(flags, LoadFlags::titleSequence))
+            {
+                SceneManager::removeSceneFlags(SceneManager::Flags::title);
+                resetSubsystems();
+                Audio::resetMusic();
+                if (hasLoadFlags(flags, LoadFlags::landscape))
+                {
+                    SceneManager::addSceneFlags(SceneManager::Flags::editor);
+                    EditorController::showEditor();
+                }
+                else
+                {
+                    Gui::init();
+                }
+            }
+
+            Ui::ProgressBar::setProgress(245);
+
+            auto mainWindow = WindowManager::getMainWindow();
+            if (mainWindow != nullptr)
+            {
+                SavedViewSimple savedView;
+                savedView.viewX = file->gameState.general.savedViewX;
+                savedView.viewY = file->gameState.general.savedViewY;
+                savedView.zoomLevel = static_cast<ZoomLevel>(file->gameState.general.savedViewZoom);
+                savedView.rotation = file->gameState.general.savedViewRotation;
+                mainWindow->viewportFromSavedView(savedView);
+                mainWindow->invalidate();
+            }
+
+            EntityManager::updateSpatialIndex();
+            TownManager::updateLabels();
+            StationManager::updateLabels();
+            Ui::Windows::Terraform::resetLastSelections();
+            WindowManager::resetThousandthTickCounter();
+            Gfx::invalidateScreen();
+            if (!hasLoadFlags(flags, LoadFlags::landscape))
+            {
+                Scenario::loadPreferredCurrencyAlways();
+            }
+            Gfx::loadCurrency();
+            dst.var_014A = 0;
+
+            if (hasLoadFlags(flags, LoadFlags::titleSequence))
+            {
+                ScenarioManager::setScenarioTicks(ScenarioManager::getScenarioTicks() - 1);
+                ScenarioManager::setScenarioTicks2(ScenarioManager::getScenarioTicks2() - 1);
+                World::TileManager::disablePeriodicDefrag();
+            }
+
+            Ui::ProgressBar::end();
+
+            if (!hasLoadFlags(flags, LoadFlags::titleSequence) && !hasLoadFlags(flags, LoadFlags::twoPlayer) && !hasLoadFlags(flags, LoadFlags::landscape))
+            {
+                SceneManager::resetSceneAge();
+                throw GameException::Interrupt;
+            }
+
+            return true;
+        }
+        catch (const LoadException& e)
+        {
+            Logging::error("Unable to load S5: {}", e.what());
+            _lastLoadError = LoadError{
+                .errorCode = -4,
+                .errorMessage = e.getLocalisedMessage(),
+            };
+            Ui::ProgressBar::end();
+            return false;
+        }
+        catch (const std::exception& e)
+        {
+            Logging::error("Unable to load S5: {}", e.what());
+            _lastLoadError = LoadError{
+                .errorCode = -5,
+                .errorMessage = StringIds::null,
+            };
+            Ui::ProgressBar::end();
+            return false;
+        }
+    }
+
+    // 0x00442403
+    std::unique_ptr<SaveDetails> readSaveDetails(const fs::path& path)
+    {
+        FileStream stream(path, StreamMode::read);
+        SawyerStreamReader fs(stream);
+        if (!fs.validateChecksum())
+        {
+            return nullptr;
+        }
+
+        Header s5Header{};
+
+        // Read header
+        fs.readChunk(&s5Header, sizeof(s5Header));
+
+        if (s5Header.version != kCurrentVersion)
+        {
+            return nullptr;
+        }
+
+        if (s5Header.hasFlags(HeaderFlags::isTitleSequence | HeaderFlags::isDump | HeaderFlags::isRaw))
+        {
+            return nullptr;
+        }
+
+        if (s5Header.hasFlags(HeaderFlags::hasSaveDetails))
+        {
+            // 0x0050AEA8
+            auto ret = std::make_unique<SaveDetails>();
+            fs.readChunk(ret.get(), sizeof(*ret));
+            return ret;
+        }
+        return nullptr;
+    }
+
+    // 0x00442AFC
+    std::unique_ptr<Scenario::Options> readScenarioOptions(const fs::path& path)
+    {
+        FileStream stream(path, StreamMode::read);
+        SawyerStreamReader fs(stream);
+        if (!fs.validateChecksum())
+        {
+            return nullptr;
+        }
+
+        Header s5Header{};
+
+        // Read header
+        fs.readChunk(&s5Header, sizeof(s5Header));
+
+        if (s5Header.version != kCurrentVersion)
+        {
+            return nullptr;
+        }
+
+        if (s5Header.type == S5Type::scenario)
+        {
+            // 0x009DA285 = 1
+            // 0x009CCA54 _previewOptions
+
+            auto s5Options = std::make_unique<S5::Options>();
+            fs.readChunk(s5Options.get(), sizeof(S5::Options));
+            return std::make_unique<Scenario::Options>(importOptions(*s5Options));
+        }
+        return nullptr;
+    }
+}

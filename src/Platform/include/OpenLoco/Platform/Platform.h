@@ -1,0 +1,28 @@
+#pragma once
+
+#include <OpenLoco/Core/FileSystem.hpp>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace OpenLoco::Platform
+{
+    uint32_t getTime();
+    fs::path getUserDirectory();
+    fs::path promptDirectory(const std::string& title, void* hwnd);
+    fs::path getCurrentExecutablePath();
+    std::vector<fs::path> getDrives();
+    std::string getEnvironmentVariable(const std::string& name);
+    bool isRunningInWine();
+#if defined(__APPLE__) && defined(__MACH__)
+    fs::path GetBundlePath();
+#endif
+    bool isStdOutRedirected();
+    bool hasTerminalVT100Support();
+    bool enableVT100TerminalMode();
+    std::vector<std::string> getCmdLineVector(int argc, const char** argv);
+
+    // Prevents multiple instances of OpenLoco running at the same time
+    // returns true if this is the only instance
+    bool lockSingleInstance();
+}

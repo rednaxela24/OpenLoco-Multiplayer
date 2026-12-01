@@ -1,0 +1,760 @@
+#include "GameCommands.h"
+#include "GameState.h"
+#include "Airports/CreateAirport.h"
+#include "Airports/RemoveAirport.h"
+#include "Audio/Audio.h"
+#include "Buildings/CreateBuilding.h"
+#include "Buildings/RemoveBuilding.h"
+#include "Cheats/Cheat.h"
+#include "Company/BuildCompanyHeadquarters.h"
+#include "Company/ChangeCompanyColour.h"
+#include "Company/ChangeCompanyFace.h"
+#include "Company/ChangeLoan.h"
+#include "Company/RemoveCompanyHeadquarters.h"
+#include "Company/RenameCompanyName.h"
+#include "Company/RenameCompanyOwner.h"
+#include "Company/UpdateOwnerStatus.h"
+#include "CompanyAi/AiCreateRoadAndStation.h"
+#include "CompanyAi/AiCreateTrackAndStation.h"
+#include "CompanyAi/AiTrackReplacement.h"
+#include "Config.h"
+#include "Docks/CreatePort.h"
+#include "Docks/RemovePort.h"
+#include "General/LoadSaveQuit.h"
+#include "General/RenameStation.h"
+#include "General/SetGameSpeed.h"
+#include "General/TogglePause.h"
+#include "Industries/CreateIndustry.h"
+#include "Industries/RemoveIndustry.h"
+#include "Industries/RenameIndustry.h"
+#include "Localisation/FormatArguments.hpp"
+#include "Localisation/StringIds.h"
+#include "Logging.h"
+#include "Map/RoadElement.h"
+#include "Map/StationElement.h"
+#include "Map/Tile.h"
+#include "Map/TileManager.h"
+#include "Map/TrackElement.h"
+#include "Network/Network.h"
+#include "Objects/ObjectManager.h"
+#include "Objects/RoadObject.h"
+#include "Objects/TrackObject.h"
+#include "Random.h"
+#include "Road/CreateRoad.h"
+#include "Road/CreateRoadMod.h"
+#include "Road/CreateRoadStation.h"
+#include "Road/RemoveRoad.h"
+#include "Road/RemoveRoadMod.h"
+#include "Road/RemoveRoadStation.h"
+#include "SceneManager.h"
+#include "Terraform/ChangeLandMaterial.h"
+#include "Terraform/ClearLand.h"
+#include "Terraform/CreateTree.h"
+#include "Terraform/CreateWall.h"
+#include "Terraform/LowerLand.h"
+#include "Terraform/LowerRaiseLandMountain.h"
+#include "Terraform/LowerWater.h"
+#include "Terraform/RaiseLand.h"
+#include "Terraform/RaiseWater.h"
+#include "Terraform/RemoveTree.h"
+#include "Terraform/RemoveWall.h"
+#include "Town/CreateTown.h"
+#include "Town/RemoveTown.h"
+#include "Town/RenameTown.h"
+#include "Track/CreateSignal.h"
+#include "Track/CreateTrack.h"
+#include "Track/CreateTrackMod.h"
+#include "Track/CreateTrainStation.h"
+#include "Track/RemoveSignal.h"
+#include "Track/RemoveTrack.h"
+#include "Track/RemoveTrackMod.h"
+#include "Track/RemoveTrainStation.h"
+#include "Ui/WindowManager.h"
+#include "Vehicles/CloneVehicle.h"
+#include "Vehicles/CreateVehicle.h"
+#include "Vehicles/RenameVehicle.h"
+#include "Vehicles/Vehicle.h"
+#include "Vehicles/VehicleChangeRunningMode.h"
+#include "Vehicles/VehicleOrderDelete.h"
+#include "Vehicles/VehicleOrderDown.h"
+#include "Vehicles/VehicleOrderInsert.h"
+#include "Vehicles/VehicleOrderReverse.h"
+#include "Vehicles/VehicleOrderSkip.h"
+#include "Vehicles/VehicleOrderUp.h"
+#include "Vehicles/VehiclePassSignal.h"
+#include "Vehicles/VehiclePickup.h"
+#include "Vehicles/VehiclePickupAir.h"
+#include "Vehicles/VehiclePickupWater.h"
+#include "Vehicles/VehiclePlace.h"
+#include "Vehicles/VehiclePlaceAir.h"
+#include "Vehicles/VehiclePlaceWater.h"
+#include "Vehicles/VehicleRearrange.h"
+#include "Vehicles/VehicleRefit.h"
+#include "Vehicles/VehicleRepaint.h"
+#include "Vehicles/VehicleReverse.h"
+#include "Vehicles/VehicleSell.h"
+#include "Vehicles/VehicleSpeedControl.h"
+#include "World/Company.h"
+#include "World/CompanyManager.h"
+#include "World/StationManager.h"
+#include <cassert>
+
+using namespace OpenLoco::Ui;
+
+namespace OpenLoco::GameCommands
+{
+    static uint16_t _gameCommandFlags;
+    static uint8_t _gameCommandNestLevel = 0; // 0x00508F08
+
+    static CompanyId _updatingCompanyId;                                                      // 0x009C68EB
+    static const World::TileElement* _errorTileElementPtr = World::TileManager::kInvalidTile; // 0x009C68D0
+    static World::Pos3 _gGameCommandPosition;                                                 // 0x009C68E0
+    static StringId _gGameCommandErrorText;                                                   // 0x009C68E6
+    static StringId _gGameCommandErrorTitle;                                                  // 0x009C68E8
+    static bool _gGameCommandErrorSound = true;                                               // 0x00508F09
+    static ExpenditureType _gGameCommandExpenditureType;                                      // 0x009C68EA
+    static CompanyId _errorCompanyId;                                                         // 0x009C68EE
+
+    static LegacyReturnState _legacyReturnState; // 0x01136072
+
+    using GameCommandFunc = void (*)(registers& regs);
+
+    struct GameCommandInfo
+    {
+        GameCommand id;
+        GameCommandFunc implementation;
+        uintptr_t originalAddress; // original array: 0x004F9548
+        bool unpausesGame;         // original array: 0x004F9688
+    };
+
+    // clang-format off
+    static constexpr GameCommandInfo kGameCommandDefinitions[85] = {
+        { GameCommand::vehicleRearrange,             vehicleRearrange,          0x004AF1DF, true  },
+        { GameCommand::vehiclePlace,                 vehiclePlace,              0x004B01B6, true  },
+        { GameCommand::vehiclePickup,                vehiclePickup,             0x004B0826, true  },
+        { GameCommand::vehicleReverse,               vehicleReverse,            0x004ADAA8, true  },
+        { GameCommand::vehiclePassSignal,            vehiclePassSignal,         0x004B0B50, true  },
+        { GameCommand::vehicleCreate,                createVehicle,             0x004AE5E4, true  },
+        { GameCommand::vehicleSell,                  sellVehicle,               0x004AED34, true  },
+        { GameCommand::createTrack,                  createTrack,               0x0049BB98, true  },
+        { GameCommand::removeTrack,                  removeTrack,               0x0049C7F2, true  },
+        { GameCommand::changeLoan,                   changeLoan,                0x0046DE88, false },
+        { GameCommand::vehicleRename,                renameVehicle,             0x004B6572, false },
+        { GameCommand::changeStationName,            renameStation,             0x00490756, false },
+        { GameCommand::vehicleChangeRunningMode,     vehicleChangeRunningMode,  0x004B694B, true  },
+        { GameCommand::createSignal,                 createSignal,              0x00488BDB, true  },
+        { GameCommand::removeSignal,                 removeSignal,              0x004891E4, true  },
+        { GameCommand::createTrainStation,           createTrainStation,        0x0048BB20, true  },
+        { GameCommand::removeTrainStation,           removeTrainStation,        0x0048C402, true  },
+        { GameCommand::createTrackMod,               createTrackMod,            0x004A6479, true  },
+        { GameCommand::removeTrackMod,               removeTrackMod,            0x004A668A, true  },
+        { GameCommand::changeCompanyColourScheme,    changeCompanyColour,       0x0043483D, false },
+        { GameCommand::pauseGame,                    togglePause,               0x00431E32, false },
+        { GameCommand::loadSaveQuitGame,             loadSaveQuit,              0x0043BFCB, false },
+        { GameCommand::removeTree,                   removeTree,                0x004BB392, true  },
+        { GameCommand::createTree,                   createTree,                0x004BB138, true  },
+        { GameCommand::changeLandMaterial,           changeLandMaterial,        0x00468EDD, true  },
+        { GameCommand::raiseLand,                    raiseLand,                 0x00463702, true  },
+        { GameCommand::lowerLand,                    lowerLand,                 0x004638C6, true  },
+        { GameCommand::lowerRaiseLandMountain,       lowerRaiseLandMountain,    0x00462DCE, true  },
+        { GameCommand::raiseWater,                   raiseWater,                0x004C4F19, true  },
+        { GameCommand::lowerWater,                   lowerWater,                0x004C5126, true  },
+        { GameCommand::changeCompanyName,            changeCompanyName,         0x00434914, false },
+        { GameCommand::changeCompanyOwnerName,       changeCompanyOwnerName,    0x00434A58, false },
+        { GameCommand::createWall,                   createWall,                0x004C436C, true  },
+        { GameCommand::removeWall,                   removeWall,                0x004C466C, true  },
+        { GameCommand::gc_unk_34,                    nullptr,                   0x004C4717, false },
+        { GameCommand::vehicleOrderInsert,           vehicleOrderInsert,        0x0047036E, false },
+        { GameCommand::vehicleOrderDelete,           vehicleOrderDelete,        0x0047057A, false },
+        { GameCommand::vehicleOrderSkip,             vehicleOrderSkip,          0x0047071A, false },
+        { GameCommand::createRoad,                   createRoad,                0x00475FBC, true  },
+        { GameCommand::removeRoad,                   removeRoad,                0x004775A5, true  },
+        { GameCommand::createRoadMod,                createRoadMod,             0x0047A21E, true  },
+        { GameCommand::removeRoadMod,                removeRoadMod,             0x0047A42F, true  },
+        { GameCommand::createRoadStation,            createRoadStation,         0x0048C708, true  },
+        { GameCommand::removeRoadStation,            removeRoadStation,         0x0048D2AC, true  },
+        { GameCommand::createBuilding,               createBuilding,            0x0042D133, true  },
+        { GameCommand::removeBuilding,               removeBuilding,            0x0042D74E, true  },
+        { GameCommand::renameTown,                   renameTown,                0x0049B11E, false },
+        { GameCommand::createIndustry,               createIndustry,            0x0045436B, true  },
+        { GameCommand::removeIndustry,               removeIndustry,            0x00455943, true  },
+        { GameCommand::createTown,                   createTown,                0x00496C22, true  },
+        { GameCommand::removeTown,                   removeTown,                0x0049711F, true  },
+        { GameCommand::aiCreateTrackAndStation,      aiCreateTrackAndStation,   0x004A6FDC, true  },
+        { GameCommand::aiTrackReplacement,           aiTrackReplacement,        0x004A734F, true  },
+        { GameCommand::aiCreateRoadAndStation,       aiCreateRoadAndStation,    0x0047AF0B, true  },
+        { GameCommand::buildCompanyHeadquarters,     buildCompanyHeadquarters,  0x0042ECFC, true  },
+        { GameCommand::removeCompanyHeadquarters,    removeCompanyHeadquarters, 0x0042EEAF, true  },
+        { GameCommand::createAirport,                createAirport,             0x00492C41, true  },
+        { GameCommand::removeAirport,                removeAirport,             0x00493559, true  },
+        { GameCommand::vehiclePlaceAir,              vehiclePlaceAir,           0x004267BE, true  },
+        { GameCommand::vehiclePickupAir,             vehiclePickupAir,          0x00426B29, true  },
+        { GameCommand::createPort,                   createPort,                0x00493AA7, true  },
+        { GameCommand::removePort,                   removePort,                0x00494570, true  },
+        { GameCommand::vehiclePlaceWater,            vehiclePlaceWater,         0x0042773C, true  },
+        { GameCommand::vehiclePickupWater,           vehiclePickupWater,        0x004279CC, true  },
+        { GameCommand::vehicleRefit,                 vehicleRefit,              0x0042F6DB, false },
+        { GameCommand::changeCompanyFace,            changeCompanyFace,         0x00435506, false },
+        { GameCommand::clearLand,                    clearLand,                 0x00469CCB, true  },
+        { GameCommand::loadMultiplayerMap,           nullptr,                   0x00444DA0, false },
+        { GameCommand::gc_unk_68,                    nullptr,                   0x0046F8A5, false },
+        { GameCommand::gc_unk_69,                    nullptr,                   0x004454BE, false },
+        { GameCommand::gc_unk_70,                    nullptr,                   0x004456C8, false },
+        { GameCommand::sendChatMessage,              nullptr,                   0x0046F976, false },
+        { GameCommand::multiplayerSave,              nullptr,                   0x004A0ACD, false },
+        { GameCommand::updateOwnerStatus,            updateOwnerStatus,         0x004383CA, false },
+        { GameCommand::vehicleSpeedControl,          vehicleSpeedControl,       0x004BAB63, true  },
+        { GameCommand::vehicleOrderUp,               vehicleOrderUp,            0x00470CD2, false },
+        { GameCommand::vehicleOrderDown,             vehicleOrderDown,          0x00470E06, false },
+        { GameCommand::vehicleApplyShuntCheat,       vehicleShuntCheat,         0x004BAC53, false },
+        { GameCommand::applyFreeCashCheat,           freeCashCheat,             0x00438A08, false },
+        { GameCommand::renameIndustry,               renameIndustry,            0x00455029, false },
+        { GameCommand::vehicleClone,                 cloneVehicle,              0,          true  },
+        { GameCommand::cheat,                        cheat,                     0,          true  },
+        { GameCommand::setGameSpeed,                 setGameSpeed,              0,          true  },
+        { GameCommand::vehicleOrderReverse,          vehicleOrderReverse,       0,          false },
+        { GameCommand::vehicleRepaint,               vehicleRepaint,            0,          false },
+    };
+    // clang-format on
+
+    static uint32_t loc_4314EA();
+    static uint32_t loc_4313C6(int esi, const registers& regs);
+
+    static bool _worldSimulationScope = false;
+
+    bool isWorldSimulationScope()
+    {
+        return _worldSimulationScope;
+    }
+
+    WorldSimulationScope::WorldSimulationScope()
+        : _previous(_worldSimulationScope)
+    {
+        _worldSimulationScope = true;
+    }
+
+    WorldSimulationScope::~WorldSimulationScope()
+    {
+        _worldSimulationScope = _previous;
+    }
+
+    static bool commandRequiresUnpausingGame(GameCommand command, uint16_t flags)
+    {
+        if ((flags & (Flags::aiAllocated | Flags::ghost)) != 0)
+        {
+            return false;
+        }
+
+        auto& gameCommand = kGameCommandDefinitions[static_cast<uint32_t>(command)];
+        if (!gameCommand.unpausesGame || SceneManager::isPauseOverrideEnabled())
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    // 0x00431315
+    uint32_t doCommand(GameCommand command, const registers& regs)
+    {
+        uint16_t flags = regs.bx;
+        uint32_t esi = static_cast<uint32_t>(command);
+
+        _gameCommandFlags = regs.bx;
+        if (_gameCommandNestLevel != 0)
+        {
+            return loc_4313C6(esi, regs);
+        }
+
+        if ((flags & Flags::apply) == 0)
+        {
+            return loc_4313C6(esi, regs);
+        }
+
+        auto isGhost = (flags & Flags::ghost) != 0;
+
+        // Load/save/quit is a decision of this player alone. Replicated, the host's "exit"
+        // sent the client back to the title screen while it stayed connected, and the
+        // original Locomotion multiplayer save/quit handshake (72, 69, 70) is not implemented
+        // in OpenLoco at all - both players ended up stuck. Leaving is handled locally via
+        // Network::leave() instead (Game.cpp).
+        const bool isLocalOnly = command == GameCommand::loadSaveQuitGame
+            || command == GameCommand::multiplayerSave
+            || command == GameCommand::gc_unk_69
+            || command == GameCommand::gc_unk_70;
+
+        if (!isGhost && !isLocalOnly && !isWorldSimulationScope() && Network::isConnected())
+        {
+            // For network games, we need to delay the command apply processing
+            // Just return the result without applying for now
+            registers copyRegs = regs;
+            copyRegs.esi = static_cast<int32_t>(command);
+            const registers commandToSend = copyRegs;
+
+            copyRegs.bx &= ~Flags::apply;
+
+            // The pass below is a local query only - it exists to give this player the cost
+            // and any error message straight away, while the real execution arrives back
+            // from the server. It must therefore not touch synchronised state. The shared
+            // rng is exactly that, and a command implementation that draws from it even
+            // while only querying would advance this instance's rng one extra time, which
+            // is enough to make every later random decision differ. Catch it red handed.
+            const auto rngBefore = getGameState().rng.srand_0();
+            const auto queryResult = loc_4313C6(esi, copyRegs);
+            const auto rngAfter = getGameState().rng.srand_0();
+            if (rngBefore != rngAfter)
+            {
+                Diagnostics::Logging::error("RNG-LEAK: local query pass of command {} advanced the shared rng ({:#x} -> {:#x})",
+                    static_cast<uint32_t>(command), rngBefore, rngAfter);
+            }
+            Network::queueGameCommand(_updatingCompanyId, commandToSend);
+            return queryResult;
+        }
+
+        return doCommandForReal(command, _updatingCompanyId, regs);
+    }
+
+    uint32_t doCommandForReal(GameCommand command, CompanyId company, const registers& regs)
+    {
+        _updatingCompanyId = company;
+
+        uint16_t flags = regs.bx;
+        uint32_t esi = static_cast<uint32_t>(command);
+
+        // _gameCommandFlags decides in loc_4313C6 whether the command is funding checked and
+        // whether its cost is actually deducted. doCommand() sets it, but a replicated
+        // command never goes through doCommand - it lands here - so the variable still held
+        // whatever the last LOCAL action left behind. While a player hovers a build tool
+        // that is a ghost preview every single frame, complete with the ghost and noPayment
+        // bits, and an incoming replicated command then silently skipped its payment.
+        //
+        // Which is why building track cost the hovering instance nothing while the other
+        // one paid, and why buying a vehicle - no preview involved - was charged correctly
+        // on both. The leftover value differs per machine because it depends on what that
+        // player happens to be doing with the mouse, so the two balances drift apart by
+        // exactly the commands one side got for free.
+        _gameCommandFlags = regs.bx;
+
+        // In a networked game every instance replays the very same command, so the side
+        // effects below (clearing the player pause flag and resetting the game speed) have
+        // to happen on every instance. Gating them on the locally controlled company meant
+        // only one side unpaused or reset its speed, and since the game speed decides how
+        // many ticks a frame runs, the two simulations then drifted apart.
+        const bool isLocalCompany = _updatingCompanyId == CompanyManager::getControllingId();
+        if (commandRequiresUnpausingGame(command, flags) && (isLocalCompany || SceneManager::isNetworked()))
+        {
+            if ((SceneManager::getPauseFlags() & PauseFlags::player) != PauseFlags::none)
+            {
+                SceneManager::unsetPauseFlag(PauseFlags::player);
+                Ui::Windows::PlayerInfoPanel::invalidateFrame();
+            }
+
+            // Dropping back to normal speed is a local convenience for the player who just
+            // acted - "you did something, so stop fast forwarding and watch it happen". It
+            // is deliberately NOT applied for other players' commands. Game speed is local
+            // presentation state: it is not part of the synchronised game state, it only
+            // decides how many ticks this instance runs per frame, and a client is bounded
+            // by shouldProcessTick() regardless. Applying it for every replicated command
+            // meant that in a two player game each single thing the other player did
+            // cancelled your fast forward - several times per second in practice.
+            if (isLocalCompany && SceneManager::getGameSpeed() != GameSpeed::Normal)
+            {
+                Diagnostics::Logging::info("NET-SPEED: speed {} reset to Normal as a side effect of command {}",
+                    static_cast<int>(SceneManager::getGameSpeed()), static_cast<uint32_t>(command));
+
+                // calling the command setGameSpeed will cause infinite recursion here, so just call the real function
+                SceneManager::setGameSpeed(GameSpeed::Normal);
+            }
+
+            if (SceneManager::isPaused())
+            {
+                _gGameCommandErrorText = StringIds::empty;
+                return GameCommands::kFailure;
+            }
+        }
+
+        if (_updatingCompanyId == CompanyManager::getControllingId() && SceneManager::isNetworked())
+        {
+            // assert(false);
+            // registers fnRegs = regs;
+            // call(0x0046E34A, fnRegs); // some network stuff. Untested
+        }
+
+        return loc_4313C6(esi, regs);
+    }
+
+    static void callGameCommandFunction(uint32_t command, registers& regs)
+    {
+        auto& gameCommand = kGameCommandDefinitions[command];
+        if (gameCommand.implementation != nullptr)
+        {
+            gameCommand.implementation(regs);
+            return;
+        }
+
+        auto addr = gameCommand.originalAddress;
+        Diagnostics::Logging::error("Unimplemented game command called: id:{}, address:{}", static_cast<uint32_t>(gameCommand.id), addr);
+
+        // An unimplemented command has to report that it did nothing and cost nothing.
+        // ebx is how a command returns its price, and leaving it untouched meant loc_4313C6
+        // read back whatever happened to be in that register and handed it straight to
+        // applyPaymentToCompany. For multiplayerSave (72) and gc_unk_69 that leftover value
+        // was -858993664, so a subtraction of a negative number credited the company with
+        // 859 million out of thin air on every single save. Four of those are the 3.4
+        // billion balance. Zero rather than kFailure, because a command that does nothing
+        // has not failed - failing here would pop an error box up on every save.
+        regs.ebx = 0;
+    }
+
+    static uint32_t loc_4313C6(int esi, const registers& regs)
+    {
+        uint16_t flags = regs.bx;
+        _gGameCommandErrorText = StringIds::null;
+        _gameCommandNestLevel++;
+
+        uint16_t flagsBackup = _gameCommandFlags;
+        registers fnRegs1 = regs;
+        fnRegs1.bl &= ~Flags::apply;
+        callGameCommandFunction(esi, fnRegs1);
+        int32_t ebx = fnRegs1.ebx;
+        _gameCommandFlags = flagsBackup;
+
+        if (ebx != static_cast<int32_t>(GameCommands::kFailure))
+        {
+            if (SceneManager::isEditorMode())
+            {
+                ebx = 0;
+            }
+
+            if (_gameCommandNestLevel == 1)
+            {
+                // A ghost is a placement preview and must never touch the balance, so it
+                // must not be funding checked either.
+                if ((_gameCommandFlags & Flags::allowNegativeCashFlow) == 0
+                    && (_gameCommandFlags & Flags::noPayment) == 0
+                    && (_gameCommandFlags & Flags::ghost) == 0
+                    && ebx != 0)
+                {
+                    if (!CompanyManager::ensureCompanyFunding(getUpdatingCompanyId(), ebx))
+                    {
+                        ebx = GameCommands::kFailure;
+                    }
+                }
+            }
+        }
+
+        if (ebx == static_cast<int32_t>(GameCommands::kFailure))
+        {
+            if (flags & Flags::apply)
+            {
+                return loc_4314EA();
+            }
+            else
+            {
+                _gameCommandNestLevel--;
+                return ebx;
+            }
+        }
+
+        if ((flags & Flags::apply) == 0)
+        {
+            _gameCommandNestLevel--;
+            return ebx;
+        }
+
+        uint16_t flagsBackup2 = _gameCommandFlags;
+        registers fnRegs2 = regs;
+        callGameCommandFunction(esi, fnRegs2);
+        int32_t ebx2 = fnRegs2.ebx;
+        _gameCommandFlags = flagsBackup2;
+
+        if (ebx2 == static_cast<int32_t>(GameCommands::kFailure))
+        {
+            return loc_4314EA();
+        }
+
+        if (SceneManager::isEditorMode())
+        {
+            ebx = 0;
+        }
+
+        const int32_t ebxQuery = ebx;
+        if (ebx2 < ebx)
+        {
+            ebx = ebx2;
+        }
+
+        _gameCommandNestLevel--;
+        if (_gameCommandNestLevel != 0)
+        {
+            return ebx;
+        }
+
+        // Ghost commands are placement previews: they run with the apply flag so the
+        // preview actually appears, they are deliberately never sent over the network, and
+        // most of them (see Ui/Windows/Vehicle.cpp) do not bother to pass noPayment. Only
+        // noPayment was checked here, so every preview quietly charged the company that was
+        // hovering the build cursor - and since the preview exists on that machine alone,
+        // nobody else was charged. That is why two instances that agree on every command,
+        // every cost and every rng draw still drifted apart on money, and why the gap grew
+        // the longer someone moved a build tool around. A preview costs nothing.
+        if ((flagsBackup2 & (Flags::noPayment | Flags::ghost)) != 0)
+        {
+            return ebx;
+        }
+
+        // Guard rail for the runaway balance. No single game command should move a
+        // company's account by an absurd amount, so when one does the cost computation went
+        // wrong somewhere upstream and money is appearing out of nowhere. Name the command
+        // and both cost values instead of letting it silently land in a player's balance.
+        if (ebx > 100000000 || ebx < -100000000)
+        {
+            Diagnostics::Logging::error("MONEY-BUG: command {} moves {} on company {} (query={}, apply={})",
+                esi, ebx, static_cast<int>(GameCommands::getUpdatingCompanyId()), ebxQuery, ebx2);
+        }
+
+        // Apply to company money
+        CompanyManager::applyPaymentToCompany(GameCommands::getUpdatingCompanyId(), ebx, getExpenditureType());
+
+        if (ebx != 0 && _updatingCompanyId == CompanyManager::getControllingId())
+        {
+            // Add flying cost text
+            CompanyManager::spendMoneyEffect(getPosition() + World::Pos3{ 0, 0, 24 }, _updatingCompanyId, ebx);
+        }
+
+        return ebx;
+    }
+
+    static uint32_t loc_4314EA()
+    {
+        _gameCommandNestLevel--;
+        if (_gameCommandNestLevel != 0)
+        {
+            return GameCommands::kFailure;
+        }
+
+        if (_updatingCompanyId != CompanyManager::getControllingId())
+        {
+            return GameCommands::kFailure;
+        }
+
+        if (_gameCommandFlags & Flags::noErrorWindow)
+        {
+            return GameCommands::kFailure;
+        }
+
+        if (_gGameCommandErrorText != 0xFFFE)
+        {
+            auto openError = _gGameCommandErrorSound ? Windows::Error::open : Windows::Error::openQuiet;
+            openError(_gGameCommandErrorTitle, _gGameCommandErrorText);
+            return GameCommands::kFailure;
+        }
+
+        // advanced errors
+        if (_errorTileElementPtr != World::TileManager::kInvalidTile)
+        {
+            using namespace OpenLoco::World;
+
+            auto* tile = _errorTileElementPtr;
+            switch (tile->type())
+            {
+                case ElementType::track: // 4
+                {
+                    auto& trackElement = tile->get<TrackElement>();
+
+                    const TrackObject* pObject = ObjectManager::get<TrackObject>(trackElement.trackObjectId());
+                    if (pObject == nullptr)
+                    {
+                        break;
+                    }
+
+                    auto formatter = FormatArguments::common();
+                    formatter.push(pObject->name);
+                    formatter.push(CompanyManager::get(_errorCompanyId)->name);
+                    Windows::Error::openWithCompetitor(_gGameCommandErrorTitle, StringIds::error_reason_stringid_belongs_to, _errorCompanyId);
+                    return GameCommands::kFailure;
+                }
+
+                case ElementType::road: // 0x1C
+                {
+                    auto& roadElement = tile->get<RoadElement>();
+
+                    const RoadObject* pObject = ObjectManager::get<RoadObject>(roadElement.roadObjectId());
+                    if (pObject == nullptr)
+                    {
+                        break;
+                    }
+
+                    auto formatter = FormatArguments::common();
+                    formatter.push(pObject->name);
+                    formatter.push(CompanyManager::get(_errorCompanyId)->name);
+                    Windows::Error::openWithCompetitor(_gGameCommandErrorTitle, StringIds::error_reason_stringid_belongs_to, _errorCompanyId);
+                    return GameCommands::kFailure;
+                }
+
+                case ElementType::station: // 8
+                {
+                    auto& stationElement = tile->get<StationElement>();
+
+                    const Station* pStation = StationManager::get(stationElement.stationId());
+                    if (pStation == nullptr)
+                    {
+                        break;
+                    }
+
+                    auto formatter = FormatArguments::common();
+                    formatter.push(pStation->name);
+                    formatter.push(pStation->town);
+                    formatter.push(CompanyManager::get(_errorCompanyId)->name);
+                    Windows::Error::openWithCompetitor(_gGameCommandErrorTitle, StringIds::error_reason_stringid_belongs_to, _errorCompanyId);
+                    return GameCommands::kFailure;
+                }
+
+                case ElementType::signal: // 0x0C
+                {
+                    auto formatter = FormatArguments::common();
+                    formatter.push(CompanyManager::get(_errorCompanyId)->name);
+                    Windows::Error::openWithCompetitor(_gGameCommandErrorTitle, StringIds::error_reason_signal_belongs_to, _errorCompanyId);
+                    return GameCommands::kFailure;
+                }
+
+                default:
+                    break;
+            }
+        }
+
+        // fallback
+        auto formatter = FormatArguments::common();
+        formatter.push(CompanyManager::get(_errorCompanyId)->name);
+        Windows::Error::openWithCompetitor(_gGameCommandErrorTitle, StringIds::error_reason_belongs_to, _errorCompanyId);
+        return GameCommands::kFailure;
+    }
+
+    // 0x00431E6A
+    // al  : company
+    // esi : tile
+    bool sub_431E6A(const CompanyId company, const World::TileElement* const tile /*= nullptr*/)
+    {
+        if (company == CompanyId::neutral)
+        {
+            return true;
+        }
+        if (_updatingCompanyId == company || _updatingCompanyId == CompanyId::neutral)
+        {
+            return true;
+        }
+        _gGameCommandErrorText = 0xFFFEU;
+        _errorCompanyId = company;
+        _errorTileElementPtr = tile == nullptr ? World::TileManager::kInvalidTile : tile;
+        return false;
+    }
+
+    const World::Pos3& getPosition()
+    {
+        return _gGameCommandPosition;
+    }
+
+    void setPosition(const World::Pos3& pos)
+    {
+        _gGameCommandPosition = pos;
+    }
+
+    void setErrorSound(bool state)
+    {
+        _gGameCommandErrorSound = state;
+    }
+
+    void setErrorText(const StringId message)
+    {
+        _gGameCommandErrorText = message;
+    }
+
+    const char* getCommandName(uint32_t command)
+    {
+        // In the order of the GameCommand enum. A log that says "cmd=6" sends every reader to
+        // the header first; "vehicleSell" does not.
+        static constexpr const char* kNames[] = {
+            "vehicleRearrange", "vehiclePlace", "vehiclePickup", "vehicleReverse", "vehiclePassSignal", "vehicleCreate",
+            "vehicleSell", "createTrack", "removeTrack", "changeLoan", "vehicleRename", "changeStationName",
+            "vehicleChangeRunningMode", "createSignal", "removeSignal", "createTrainStation", "removeTrainStation",
+            "createTrackMod", "removeTrackMod", "changeCompanyColourScheme", "pauseGame", "loadSaveQuitGame", "removeTree",
+            "createTree", "changeLandMaterial", "raiseLand", "lowerLand", "lowerRaiseLandMountain", "raiseWater",
+            "lowerWater", "changeCompanyName", "changeCompanyOwnerName", "createWall", "removeWall", "gc_unk_34",
+            "vehicleOrderInsert", "vehicleOrderDelete", "vehicleOrderSkip", "createRoad", "removeRoad", "createRoadMod",
+            "removeRoadMod", "createRoadStation", "removeRoadStation", "createBuilding", "removeBuilding", "renameTown",
+            "createIndustry", "removeIndustry", "createTown", "removeTown", "aiCreateTrackAndStation",
+            "aiTrackReplacement", "aiCreateRoadAndStation", "buildCompanyHeadquarters", "removeCompanyHeadquarters",
+            "createAirport", "removeAirport", "vehiclePlaceAir", "vehiclePickupAir", "createPort", "removePort",
+            "vehiclePlaceWater", "vehiclePickupWater", "vehicleRefit", "changeCompanyFace", "clearLand",
+            "loadMultiplayerMap", "gc_unk_68", "gc_unk_69", "gc_unk_70", "sendChatMessage", "multiplayerSave",
+            "updateOwnerStatus", "vehicleSpeedControl", "vehicleOrderUp", "vehicleOrderDown", "vehicleApplyShuntCheat",
+            "applyFreeCashCheat", "renameIndustry", "vehicleClone", "cheat", "setGameSpeed", "vehicleOrderReverse",
+            "vehicleRepaint",
+        };
+        return command < std::size(kNames) ? kNames[command] : "unknown";
+    }
+
+    StringId getErrorText()
+    {
+        return _gGameCommandErrorText;
+    }
+
+    void setErrorTitle(const StringId title)
+    {
+        _gGameCommandErrorTitle = title;
+    }
+
+    ExpenditureType getExpenditureType()
+    {
+        return _gGameCommandExpenditureType;
+    }
+
+    void setExpenditureType(const ExpenditureType type)
+    {
+        _gGameCommandExpenditureType = type;
+    }
+
+    CompanyId getUpdatingCompanyId()
+    {
+        return _updatingCompanyId;
+    }
+
+    bool isGhostCommandRunning()
+    {
+        return (_gameCommandFlags & Flags::ghost) != 0;
+    }
+
+    void setUpdatingCompanyId(const CompanyId companyId)
+    {
+        _updatingCompanyId = companyId;
+    }
+
+    uint8_t getCommandNestLevel()
+    {
+        return _gameCommandNestLevel;
+    }
+
+    void resetCommandNestLevel()
+    {
+        _gameCommandNestLevel = 0;
+    }
+
+    LegacyReturnState& getLegacyReturnState()
+    {
+        return _legacyReturnState;
+    }
+
+    // TODO: Maybe move this somewhere else used by multiple game commands
+    // 0x0048B013
+    void playConstructionPlacementSound(World::Pos3 pos)
+    {
+        const auto frequency = gPrng2().randNext(17955, 26146);
+        Audio::playSound(Audio::SoundId::construct, Audio::ChannelId::effects, pos, 0, frequency);
+    }
+
+    // TODO: Maybe move this somewhere else used by multiple game commands
+    bool shouldInvalidateTile(uint8_t flags)
+    {
+        return !(flags & Flags::aiAllocated) || Config::get().showAiPlanningAsGhosts;
+    }
+}

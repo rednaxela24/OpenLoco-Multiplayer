@@ -1,0 +1,30 @@
+{
+  "name": "openloco",
+  "version-string": "22.02",
+  "dependencies": [
+    "benchmark",
+    "gtest",
+    "libpng",
+    "openal-soft",
+    "yaml-cpp",
+    "fmt",
+    {
+      "name": "sdl3",
+      "default-features": false,
+      "features": [
+        {
+          "name": "x11",
+          "platform": "linux"
+        },
+        {
+          "name": "wayland",
+          "platform": "linux"
+        }
+      ]
+    },
+    {
+        "name": "tbb",
+        "platform": "linux"
+    }
+  ]
+}

@@ -1,0 +1,206 @@
+# ============================================================
+# OpenLoco - vollstaendige Konfiguration (Referenz)
+# ============================================================
+#
+# Das ist eine komplette openloco.yml mit allen Schluesseln, die dieser
+# Build kennt, auf Standardwerten. Die Datei, die das Spiel tatsaechlich
+# liest, liegt hier:
+#
+#     %AppData%\Roaming\OpenLoco\openloco.yml
+#
+# Sie wird beim ersten Start automatisch angelegt und bei jedem Beenden
+# neu geschrieben. Wer will, kann diese Datei dorthin kopieren und dann
+# nur noch loco_install_path eintragen.
+#
+# Fuer den Mehrspieler sind vier Werte relevant:
+#
+#   network.enabled        muss true sein, sonst fehlt der
+#                          Mehrspieler-Knopf im Titelbildschirm
+#   companyAIDisabled      muss bei allen gleich sein (Simulation)
+#   breakdowns_disabled    muss bei allen gleich sein (Simulation)
+#   networkDesyncTrace     nur zur Fehlersuche, siehe ganz unten
+#
+# Stehen die beiden mittleren Werte unterschiedlich, rechnen die Rechner
+# ab der ersten Sekunde verschiedene Dinge aus und die Spielwelten laufen
+# auseinander.
+#
+# ============================================================
+
+display:
+  mode: window
+  window_resolution:
+    width: 1280
+    height: 720
+  fullscreen_resolution:
+    width: 1920
+    height: 1080
+  vsync: false
+  index: 0
+audio:
+  mainVolume: 0
+  masterVolume: 0
+  musicVolume: 100
+  effectsVolume: 100
+  vehiclesVolume: 100
+  uiVolume: 100
+  ambientVolume: 100
+  playJukeboxMusic: true
+  play_title_music: true
+  playNewsSounds: true
+  playlist: currentEra
+  customJukebox:
+    chugginAlong: false
+    longDustyRoad: false
+    flyingHigh: false
+    gettinOnTheGas: false
+    jumpinTheRails: false
+    smoothRunning: false
+    trafficJam: false
+    neverStopTilYouGetThere: false
+    soaringAway: false
+    technoTorture: false
+    everlastingHighRise: false
+    solace: false
+    chrysanthemum: false
+    eugenia: false
+    theRagtimeDance: false
+    easyWinners: false
+    settingOff: false
+    aTravellersSerenade: false
+    latinoTrip: false
+    aGoodHeadOfSteam: false
+    hopToTheBop: false
+    theCityLights: false
+    steaminDownTown: false
+    brightExpectations: false
+    moStation: false
+    farOut: false
+    runningOnTime: false
+    getMeToGladstoneBay: false
+    sandyTrackBlues: false
+    locomotionTitle: false
+# Ohne enabled: true gibt es keinen Mehrspieler-Knopf im Titelbildschirm.
+network:
+  enabled: true
+loco_install_path: ""
+last_save_path: ""
+last_landscape_path: ""
+language: en-GB
+measurementFormat: imperial
+preferredCurrency:
+  flags: 0
+  name: "\x00\x00\x00\x00\x00\x00\x00\x00"
+  checksum: 0
+usePreferredCurrencyForNewGames: false
+usePreferredCurrencyAlways: false
+scale_factor: 1
+showFPS: false
+uncapFPS: false
+constructionMarker: 0
+gridlinesOnLandscape: false
+heightMarkerOffset: 0
+showHeightAsUnits: false
+landscapeSmoothing: true
+vehiclesMinScale: 2
+stationNamesMinScale: 2
+news:
+  majorCompany: newsWindow
+  majorCompetitor: newsWindow
+  minorCompany: newsWindow
+  minorCompetitor: newsWindow
+  general: newsWindow
+  advice: newsWindow
+allow_multiple_instances: false
+cashPopupRendering: true
+edgeScrolling: true
+edgeScrollingSpeed: 12
+windowFrameStyle: background
+zoom_to_cursor: true
+autosave_amount: 12
+autosave_frequency: 1
+exportObjectsWithSaves: true
+# MUSS bei allen Mitspielern gleich sein (veraendert die Simulation)
+breakdowns_disabled: false
+buildLockedVehicles: false
+cheats_menu_enabled: false
+# MUSS bei allen Mitspielern gleich sein. false = KI-Firmen spielen mit.
+companyAIDisabled: false
+disableVehicleLoadPenaltyCheat: false
+displayLockedVehicles: false
+invertRightMouseViewPan: false
+townGrowthDisabled: false
+trainsReverseAtSignals: true
+disableStationSizeLimit: false
+showAiPlanningAsGhosts: false
+keepCargoModifyPickup: false
+preferredOwnerName: ""
+usePreferredOwnerName: false
+preferredOwnerFace:
+  flags: 4294967295
+  name: "null\x00\x00\x00\x00"
+  checksum: 4294967295
+usePreferredOwnerFace: false
+shortcuts:
+  closeTopmostWindow: Backspace
+  closeAllFloatingWindows: Left Shift+Backspace
+  cancelConstructionMode: Escape
+  pauseUnpauseGame: Pause
+  zoomViewOut: PageUp
+  zoomViewIn: PageDown
+  rotateView: Return
+  rotateConstructionObject: Z
+  toggleUndergroundView: 1
+  toggleSeeThroughTracks: 2
+  toggleSeeThroughRoads: 3
+  toggleSeeThroughTrees: 4
+  toggleSeeThroughBuildings: 5
+  toggleSeeThroughScenery: 7
+  toggleSeeThroughBridges: 6
+  toggleHeightMarksOnLand: 8
+  toggleHeightMarksOnTracks: 9
+  toggleDirArrowsOnTracks: 0
+  adjustLand: L
+  adjustWater: W
+  plantTrees: P
+  bulldozeArea: X
+  buildTracks: T
+  buildRoads: R
+  buildAirports: A
+  buildShipPorts: D
+  buildNewVehicles: N
+  showVehiclesList: V
+  showStationsList: S
+  showTownsList: U
+  showIndustriesList: I
+  showMap: M
+  showCompaniesList: C
+  showCompanyInformation: Q
+  showFinances: F
+  showAnnouncementsList: Tab
+  showOptionsWindow: ""
+  showJukeboxWindow: ""
+  makeScreenshot: Left Ctrl+S
+  toggleLastAnnouncement: Space
+  sendMessage: F1
+  constructionPreviousTab: ""
+  constructionNextTab: ""
+  constructionPreviousTrackPiece: ""
+  constructionNextTrackPiece: ""
+  constructionPreviousSlope: ""
+  constructionNextSlope: ""
+  constructionBuildAtCurrentPos: ""
+  constructionRemoveAtCurrentPos: ""
+  constructionSelectPosition: ""
+  gameSpeedNormal: ""
+  gameSpeedFastForward: ""
+  gameSpeedExtraFastForward: ""
+  openDebugWindow: F10
+scenarioSelectedTab: 0
+# Nur zur Fehlersuche. Schreibt eine Zeile pro Tick, bremst das Spiel
+# spuerbar und blaeht die Logs auf hunderttausende Zeilen auf.
+networkDesyncTrace: false
+# --- Mehrspieler-Komfort (gilt nur im Netzwerkspiel) ---
+# Nach einem erkannten Desync holt sich der Mitspieler selbst die Welt neu.
+mpAutoResync: true
+# Automatisch speichern alle so viele Minuten Echtzeit (statt jeden Spielmonat).
+mpAutosaveMinutes: 5
