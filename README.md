@@ -1,9 +1,12 @@
 # OpenLoco Multiplayer
 
-[OpenLoco](https://github.com/OpenLoco/OpenLoco), die quelloffene Neuauflage von Chris
-Sawyer's Locomotion, mit einem funktionierenden Mehrspielermodus. Zwei Spieler teilen sich
-eine Firma und eine Kasse und spielen zusammen über das Internet oder ein VPN. Sonst ist alles
-wie im Original: gleiche Regeln, gleiche Fenster, gleiche Grafik.
+> **Basiert auf [OpenLoco](https://github.com/OpenLoco/OpenLoco)** – der quelloffenen
+> Neuimplementierung von Chris Sawyer's Locomotion. Original-Repository:
+> **https://github.com/OpenLoco/OpenLoco**
+
+OpenLoco mit einem funktionierenden Mehrspielermodus. Zwei Spieler teilen sich eine Firma und
+eine Kasse und spielen zusammen über das Internet oder ein VPN. Sonst ist alles wie in
+OpenLoco: gleiche Regeln, gleiche Fenster, gleiche Grafik.
 
 > *English in short:* OpenLoco with a working two-player mode. Both players share one company
 > and play over the internet or a VPN. Everything else is plain OpenLoco. You need the original
@@ -28,27 +31,40 @@ wie im Original: gleiche Regeln, gleiche Fenster, gleiche Grafik.
 
 ## 1 Über dieses Projekt
 
-Moin! Ich bin Alexander, 24, und arbeite als Systemadministrator in der Softwarebranche. Vor
-allem bin ich aber ein großer Fan von Locomotion, und von OpenLoco. Das Team dahinter hat das
-komplette Spiel von Assembler nach C++ übertragen. Das ist eine Leistung, die meiner Meinung
-nach die allerhöchste Anerkennung verdient.
+Moin! Ich bin Alexander, 24, Systemadministrator in der Softwarebranche und seit Jahren
+großer Fan von Locomotion.
 
-Was mir immer gefehlt hat, war ein Mehrspieler, der wirklich funktioniert. Zwei Jahre lang
-habe ich auf ein Update gewartet. Irgendwann habe ich es dann selbst in die Hand genommen,
-und daraus ist über gut ein Jahr dieses Projekt geworden.
+**Was OpenLoco geleistet hat:** Chris Sawyer hat Locomotion 2004 komplett in
+x86-Assembler geschrieben, aufbauend auf der Engine von RollerCoaster Tycoon 2. Quellcode gab
+es nie, nur die fertige Programmdatei. Das [OpenLoco-Team](https://github.com/OpenLoco/OpenLoco)
+hat dieses Programm seit 2018 Funktion für Funktion zurückentwickelt und in C++ neu
+geschrieben. Lange lief der neue Code noch zusammen mit Teilen des alten Programms; im
+Dezember 2025 war der letzte Rest ersetzt. Seitdem ist Locomotion ein eigenständiges,
+quelloffenes Spiel, das unter Windows, Linux und macOS läuft und endlich weiterentwickelt
+werden kann, so wie es OpenTTD für Transport Tycoon und OpenRCT2 für RollerCoaster Tycoon
+geschafft haben. Für mich verdient diese Arbeit die allerhöchste Anerkennung. Ohne sie gäbe
+es dieses Projekt nicht.
 
-Ganz ehrlich, wie das entstanden ist: Am Anfang habe ich es mit meinen, sagen wir,
-Grundschul-Kenntnissen selbst versucht. Fertig gebaut habe ich es dann mit Claude Code.
-Nachdem Claude sich meine Änderungen angesehen hatte, hat er sie ziemlich vollständig
-verworfen und es neu gemacht. Ein großer Teil des Codes ist also KI-generiert. Dahinter
-stecken aber unzählige Testabende im Internet und ehrlich gesagt auch etliche Euro. Jeder
-Desync, den wir gefunden haben, wurde bis zur Ursache verfolgt. Das Ergebnis läuft stabil,
-und ich muss sagen: Für mich ist es ein voller Erfolg.
+**Warum dieses Projekt:** Ein stabiler Mehrspieler steht bei OpenLoco als nächstes großes
+Ziel auf der Liste, und im Code steckte schon ein erster, experimenteller Netzwerkteil. Zum
+Spielen reichte der aber nicht: Die beiden Welten liefen nach kurzer Zeit auseinander. Ich
+habe rund zwei Jahre auf ein Update gewartet und es dann selbst in die Hand genommen. Über
+gut ein Jahr ist daraus dieses Projekt geworden. Auf dem vorhandenen Netzwerkteil aufbauend
+haben wir die Ursachen für Desyncs und Abstürze gesucht und behoben, eine Desync-Erkennung
+mit automatischem Neuabgleich, Chat und Karten-Ping eingebaut und einen automatischen Test
+geschrieben, der Host und Mitspieler gegeneinander laufen lässt.
 
-**Was hier drin ist:** das normale OpenLoco, Basis Version 26.04 (Entwicklungsstand Mai
-2026), plus Mehrspieler. Sonst nichts. Ich stelle es hier für alle bereit, besonders für
-Entwickler, weil ich ziemlich sicher bin, dass es einige interessieren wird. Nehmt es, baut
-darauf auf, macht es besser.
+**Wie es entstanden ist, ganz ehrlich:** Am Anfang habe ich es mit meinen, sagen wir,
+Grundschul-Kenntnissen selbst versucht. Fertig gebaut habe ich es mit Claude Code. Nachdem
+Claude sich meine Änderungen angesehen hatte, hat er sie ziemlich vollständig verworfen und
+es neu gemacht. Ein großer Teil des Codes ist also KI-generiert. Dahinter stecken aber
+unzählige Testabende im Internet und ehrlich gesagt auch etliche Euro. Jeder Desync, den wir
+gefunden haben, wurde bis zur Ursache verfolgt. Das Ergebnis läuft stabil, und für mich ist
+es ein voller Erfolg.
+
+**Was hier drin ist:** OpenLoco in Version 26.04 (Entwicklungsstand Mai 2026) plus
+Mehrspieler, sonst nichts. Ich stelle es für alle bereit, besonders für Entwickler, und
+gerne auch für das OpenLoco-Team selbst. Nehmt es, baut darauf auf, macht es besser.
 
 **Demnächst kommt noch mehr:** Neben dieser Version habe ich eine eigenständige Ausgabe mit
 einigen ziemlich interessanten Features gebaut. Sie erscheint demnächst, ebenfalls als Open
@@ -73,24 +89,37 @@ Danke ans OpenLoco-Team für die Grundlage. Ohne euch gäbe es das hier nicht.
 <details>
 <summary><b>About this project</b> (English)</summary>
 
-Hi! I'm Alexander, 24, and I work as a system administrator in the software industry. Above
-all, though, I'm a big fan of Locomotion, and of OpenLoco. The team behind it ported the
-entire game from assembly to C++. In my opinion that deserves the highest recognition there
-is.
+Hi! I'm Alexander, 24, a system administrator in the software industry and a big
+Locomotion fan for years.
 
-What I always missed was a multiplayer that actually works. I waited two years for an update.
-At some point I took it into my own hands, and over a good year that turned into this project.
+**What OpenLoco achieved:** Chris Sawyer wrote Locomotion in 2004 entirely in x86 assembly,
+building on the RollerCoaster Tycoon 2 engine. There never was any source code, only the
+finished executable. Since 2018 the [OpenLoco team](https://github.com/OpenLoco/OpenLoco) has
+reverse-engineered that program function by function and rewritten it in C++. For a long time
+the new code still ran together with parts of the old program; in December 2025 the last of it
+was replaced. Since then Locomotion has been a standalone open-source game that runs on
+Windows, Linux and macOS and can finally evolve, the way OpenTTD did for Transport Tycoon and
+OpenRCT2 for RollerCoaster Tycoon. In my opinion this work deserves the highest recognition
+there is. Without it, this project would not exist.
 
-To be completely honest about how it was made: I started out trying it myself with what I'd
-call primary-school coding skills. I finished it with Claude Code. After Claude had a look at
-my changes, he pretty much threw all of them out and built his own. So a large part of this
-code is AI-generated. Behind it, though, are countless evenings of testing over the internet
-and, honestly, quite a bit of money. Every desync we found was traced back to its cause. The
-result runs stable, and I have to say: for me it's a real success.
+**Why this project:** A solid multiplayer is the next big goal on OpenLoco's list, and the
+code already contained a first, experimental network part. It wasn't enough to actually play,
+though: the two worlds drifted apart after a short while. I waited about two years for an
+update and then took it into my own hands. Over a good year it turned into this project.
+Building on the existing network code, we hunted down and fixed the causes of desyncs and
+crashes, added desync detection with automatic resync, chat and map pings, and wrote an
+automated test that runs host and client against each other.
 
-**What's in here:** plain OpenLoco, based on version 26.04 (development state of May 2026),
-plus multiplayer. Nothing else. I'm sharing it with everyone, especially developers, because
-I'm pretty sure a few people will be interested. Take it, build on it, make it better.
+**How it was made, honestly:** I started out trying it myself with what I'd call
+primary-school coding skills. I finished it with Claude Code. After Claude had a look at my
+changes, he pretty much threw all of them out and built his own. So a large part of this code
+is AI-generated. Behind it, though, are countless evenings of testing over the internet and,
+honestly, quite a bit of money. Every desync we found was traced back to its cause. The result
+runs stable, and for me it's a real success.
+
+**What's in here:** OpenLoco version 26.04 (development state of May 2026) plus multiplayer,
+nothing else. I'm sharing it with everyone, especially developers, and happily with the
+OpenLoco team themselves. Take it, build on it, make it better.
 
 **More is coming soon:** Besides this version I built a standalone edition with some rather
 interesting features. It will be released soon, open source as well:
@@ -297,8 +326,9 @@ Fehler und Ideen bitte als [Issue](../../issues).
 Dieses Projekt steht unter der **MIT-Lizenz**, siehe [LICENSE](LICENSE). Du darfst es
 benutzen, verändern und weitergeben, solange der Lizenztext dabei bleibt.
 
-Der allergrößte Teil des Codes stammt vom **OpenLoco-Team**. Wer alles mitgewirkt hat, steht
-in [CONTRIBUTORS.md](CONTRIBUTORS.md). Dieses Projekt ist kein offizieller Teil von OpenLoco.
+Der allergrößte Teil des Codes stammt vom **OpenLoco-Team**:
+[github.com/OpenLoco/OpenLoco](https://github.com/OpenLoco/OpenLoco). Wer alles mitgewirkt
+hat, steht in [CONTRIBUTORS.md](CONTRIBUTORS.md). Dieses Projekt ist kein offizieller Teil von OpenLoco.
 
 *Chris Sawyer's Locomotion* ist ein Spiel von Chris Sawyer. Die Originaldaten gehören nicht
 zu diesem Projekt und müssen gekauft werden.

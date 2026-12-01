@@ -1,3 +1,6 @@
+# Contributors to OpenLoco Multiplayer
+* Alexander Puchowski (rednaxela24) - multiplayer edition
+
 # Contributors to OpenLoco
 Includes all git commit authors. Aliases are GitHub user names.
 
